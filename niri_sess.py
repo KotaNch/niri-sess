@@ -1,11 +1,15 @@
 import subprocess
 import json
 
-result = subprocess.run(
-    ["niri", "msg", "--json", "windows"], capture_output=True, text=True
-)
-data = json.loads(result.stdout)
 
+def niri_json(*args):
+    res = subprocess.run(
+        ["niri", "msg", "--json", *args], capture_output=True, text=True
+    )
+    return json.loads(res.stdout)
+
+
+data = niri_json("windows")
 clean_windows = []
 
 for w in data:
@@ -28,7 +32,58 @@ clean_windows.sort(
         w["pos_in_scrolling_layout"][1],
     )
 )
-with open("session.json", "w", encoding="utf-8") as f:
-    json.dump(clean_windows, f, indent=2, ensure_ascii=False)
+
+
+def close_workspace():
+    focused = current_window()
+    if not focused:
+        return
+    ws_id = focused["workspace_id"]
+
+    for w in clean_windows:
+        if w["workspace_id"] == ws_id:
+            subprocess.run(
+                ["niri", "msg", "action", "close-window", "--id", str(w["id"])]
+            )
+
+
+def close_all():
+    for w in clean_windows:
+        subprocess.run(["niri", "msg", "action", "close-window", "--id", str(w["id"])])
+
+
+def close_column():
+    focused = current_window()
+    if not focused:
+        return
+
+    ws_id = focused["workspace_id"]
+    col = focused["pos_in_scrolling_layout"][0]
+
+    for w in clean_windows:
+        if w["workspace_id"] == ws_id and w["pos_in_scrolling_layout"][0] == col:
+            subprocess.run(
+                ["niri", "msg", "action", "close-window", "--id", str(w["id"])]
+            )
+
+
+def save_session():
+
+    with open("session.json", "w", encoding="utf-8") as f:
+        json.dump(clean_windows, f, indent=2, ensure_ascii=False)
+
+
+def current_window():
+
+    window = niri_json("focused-window")
+
+    if not window:
+        return None
+    return {
+        "workspace_id": window["workspace_id"],
+        "pos_in_scrolling_layout": window["layout"]["pos_in_scrolling_layout"],
+    }
+
 
 print(clean_windows)
+close_workspace()
