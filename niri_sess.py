@@ -109,30 +109,96 @@ def current_window():
 def restore_session():
 
     with open("session.json", "r", encoding="utf-8") as f:
-        windows = json.load(f)
+        target_windows = json.load(f)
 
     current_windows = niri_json("windows")
-    open_apps = {w["app_id"] for w in current_windows}
+    used_ids = set()
 
-    for item in windows:
-        if item["app_id"] in open_apps:
+    for item in target_windows:
+        found = None
+
+        for w in current_windows:
+            if w["app_id"] == item["app_id"] and w["id"] not in used_ids:
+                found = w
+                break
+        if found:
+            used_ids.add(found["id"])
+            print(f"Opened yet: {item['app_id']} (id={found['id']})")
+        else:
+            cmd = item["cmdline"]
+            if not cmd or cmd[0] == "xwayland-satellite":
+                continue
+
+            subprocess.Popen(
+                cmd,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+            )
+
+    time.sleep(2)
+
+    current_windows = niri_json("windows")
+    used_ids = set()
+
+    for item in target_windows:
+        found = None
+        for w in current_windows:
+            if w["app_id"] == item["app_id"] and w["id"] not in used_ids:
+                found = w
+                break
+
+        if not found:
             continue
 
-        cmd = item["cmdline"]
-        if not cmd or cmd[0] == "xwayland-satellite":
+        used_ids.add(found["id"])
+
+        if found["workspace_id"] != item["workspace_id"]:
+            subprocess.run(
+                [
+                    "niri",
+                    "msg",
+                    "action",
+                    "move-window-to-workspace",
+                    "--window-id",
+                    str(found["id"]),
+                    "--focus",
+                    "false",
+                    str(item["workspace_id"]),
+                ]
+            )
+    current_windows = niri_json("windows")
+    used_ids = set()
+
+    for item in target_windows:
+        found = None
+        for w in current_windows:
+            if w["app_id"] == item["app_id"] and w["id"] not in used_ids:
+                found = w
+                break
+        if not found:
+            continue
+
+        used_ids.add(found["id"])
+
+        cur_col = found["layout"]["pos_in_scrolling_layout"][0]
+        target_col = item["pos_in_scrolling_layout"][0]
+
+        if cur_col == target_col:
             continue
 
         subprocess.run(
-            ["niri", "msg", "action", "focus-workspace", str(item["workspace_id"])]
+            ["niri", "msg", "action", "focus-window", "--id", str(found["id"])]
         )
-        subprocess.Popen(
-            cmd,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            start_new_session=True,
+        action = "move-column-right" if cur_col < target_col else "move-column-left"
+        for _ in range(abs(cur_col - target_col)):
+            subprocess.run(["niri", "msg", "action", action])
+
+        width = int(item["tile_size"][0])
+        subprocess.run(
+            ["niri", "msg", "action", "focus-window", "--id", str(found["id"])]
         )
-        open_apps.add(item["app_id"])
-        time.sleep(0.5)
+        subprocess.run(["niri", "msg", "action", "set-window-width", str(width)])
 
 
 if __name__ == "__main__":
