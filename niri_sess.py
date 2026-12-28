@@ -1,5 +1,6 @@
 import subprocess
 import json
+import sys
 
 
 def niri_json(*args):
@@ -7,6 +8,17 @@ def niri_json(*args):
         ["niri", "msg", "--json", *args], capture_output=True, text=True
     )
     return json.loads(res.stdout)
+
+
+def get_cmdline(pid):
+    try:
+        with open(f"/proc/{pid}/cmdline", "rb") as f:
+            raw = f.read()
+        return [
+            part.decode("utf-8", errors="ignore") for part in raw.split(b"\x00") if part
+        ]
+    except OSError:
+        return []
 
 
 data = niri_json("windows")
@@ -19,6 +31,7 @@ for w in data:
         "id": w["id"],
         "app_id": w["app_id"],
         "pid": w["pid"],
+        "cmdline": get_cmdline(w["pid"]),
         "workspace_id": w["workspace_id"],
         "tile_size": layout["tile_size"],
         "pos_in_scrolling_layout": layout["pos_in_scrolling_layout"],
@@ -85,5 +98,20 @@ def current_window():
     }
 
 
-print(clean_windows)
-close_workspace()
+if __name__ == "__main__":
+    if len(sys.argv) < 2:
+        print("Usage: niri_sess.py [save | close-workspace | close-column | close-all]")
+        sys.exit(1)
+
+    cmd = sys.argv[1]
+
+    if cmd == "save":
+        save_session()
+    elif cmd == "close-workspace":
+        close_workspace()
+    elif cmd == "close-column":
+        close_column()
+    elif cmd == "close-all":
+        close_all()
+    else:
+        print("Unknown command: ", cmd)
