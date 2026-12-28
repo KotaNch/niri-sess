@@ -1,6 +1,12 @@
 import subprocess
 import json
 import sys
+import time
+
+APP_OVERRIDES = {
+    "WhatsApp Desktop": ["/opt/whatsapp-linux-desktop/whatsapp-linux-desktop"],
+    "md.obsidian.Obsidian": ["obsidian"],
+}
 
 
 def niri_json(*args):
@@ -36,6 +42,8 @@ for w in data:
         "tile_size": layout["tile_size"],
         "pos_in_scrolling_layout": layout["pos_in_scrolling_layout"],
     }
+    if item["app_id"] in APP_OVERRIDES:
+        item["cmdline"] = APP_OVERRIDES[item["app_id"]]
     clean_windows.append(item)
 
 clean_windows.sort(
@@ -98,6 +106,27 @@ def current_window():
     }
 
 
+def restore_session():
+
+    with open("session.json", "r", encoding="utf-8") as f:
+        windows = json.load(f)
+    for item in windows:
+        cmd = item["cmdline"]
+        if not cmd or cmd[0] == "xwayland-satellite":
+            continue
+
+        subprocess.run(
+            ["niri", "msg", "action", "focus-workspace", str(item["workspace_id"])]
+        )
+        subprocess.Popen(
+            cmd,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+        time.sleep(0.5)
+
+
 if __name__ == "__main__":
     if len(sys.argv) < 2:
         print("Usage: niri_sess.py [save | close-workspace | close-column | close-all]")
@@ -113,5 +142,7 @@ if __name__ == "__main__":
         close_column()
     elif cmd == "close-all":
         close_all()
+    elif cmd == "restore":
+        restore_session()
     else:
         print("Unknown command: ", cmd)
