@@ -110,7 +110,14 @@ def restore_session():
 
     with open("session.json", "r", encoding="utf-8") as f:
         windows = json.load(f)
+
+    current_windows = niri_json("windows")
+    open_apps = {w["app_id"] for w in current_windows}
+
     for item in windows:
+        if item["app_id"] in open_apps:
+            continue
+
         cmd = item["cmdline"]
         if not cmd or cmd[0] == "xwayland-satellite":
             continue
@@ -124,12 +131,15 @@ def restore_session():
             stderr=subprocess.DEVNULL,
             start_new_session=True,
         )
+        open_apps.add(item["app_id"])
         time.sleep(0.5)
 
 
 if __name__ == "__main__":
     if len(sys.argv) < 2:
-        print("Usage: niri_sess.py [save | close-workspace | close-column | close-all]")
+        print(
+            "Usage: niri_sess.py [save | restore | close-workspace | close-column | close-all]"
+        )
         sys.exit(1)
 
     cmd = sys.argv[1]
