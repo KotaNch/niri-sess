@@ -27,32 +27,34 @@ def get_cmdline(pid):
         return []
 
 
-data = niri_json("windows")
-clean_windows = []
+def get_windows():
+    data = niri_json("windows")
+    clean_windows = []
 
-for w in data:
-    layout = w["layout"]
+    for w in data:
+        layout = w["layout"]
 
-    item = {
-        "id": w["id"],
-        "app_id": w["app_id"],
-        "pid": w["pid"],
-        "cmdline": get_cmdline(w["pid"]),
-        "workspace_id": w["workspace_id"],
-        "tile_size": layout["tile_size"],
-        "pos_in_scrolling_layout": layout["pos_in_scrolling_layout"],
-    }
-    if item["app_id"] in APP_OVERRIDES:
-        item["cmdline"] = APP_OVERRIDES[item["app_id"]]
-    clean_windows.append(item)
+        item = {
+            "id": w["id"],
+            "app_id": w["app_id"],
+            "pid": w["pid"],
+            "cmdline": get_cmdline(w["pid"]),
+            "workspace_id": w["workspace_id"],
+            "tile_size": layout["tile_size"],
+            "pos_in_scrolling_layout": layout["pos_in_scrolling_layout"],
+        }
+        if item["app_id"] in APP_OVERRIDES:
+            item["cmdline"] = APP_OVERRIDES[item["app_id"]]
+        clean_windows.append(item)
 
-clean_windows.sort(
-    key=lambda w: (
-        w["workspace_id"],
-        w["pos_in_scrolling_layout"][0],
-        w["pos_in_scrolling_layout"][1],
+    clean_windows.sort(
+        key=lambda w: (
+            w["workspace_id"],
+            w["pos_in_scrolling_layout"][0],
+            w["pos_in_scrolling_layout"][1],
+        )
     )
-)
+    return clean_windows
 
 
 def close_workspace():
@@ -61,7 +63,7 @@ def close_workspace():
         return
     ws_id = focused["workspace_id"]
 
-    for w in clean_windows:
+    for w in get_windows():
         if w["workspace_id"] == ws_id:
             subprocess.run(
                 ["niri", "msg", "action", "close-window", "--id", str(w["id"])]
@@ -69,7 +71,7 @@ def close_workspace():
 
 
 def close_all():
-    for w in clean_windows:
+    for w in get_windows():
         subprocess.run(["niri", "msg", "action", "close-window", "--id", str(w["id"])])
 
 
@@ -81,7 +83,7 @@ def close_column():
     ws_id = focused["workspace_id"]
     col = focused["pos_in_scrolling_layout"][0]
 
-    for w in clean_windows:
+    for w in get_windows():
         if w["workspace_id"] == ws_id and w["pos_in_scrolling_layout"][0] == col:
             subprocess.run(
                 ["niri", "msg", "action", "close-window", "--id", str(w["id"])]
@@ -91,7 +93,7 @@ def close_column():
 def save_session():
 
     with open("session.json", "w", encoding="utf-8") as f:
-        json.dump(clean_windows, f, indent=2, ensure_ascii=False)
+        json.dump(get_windows(), f, indent=2, ensure_ascii=False)
 
 
 def current_window():
@@ -184,15 +186,13 @@ def restore_session():
         cur_col = found["layout"]["pos_in_scrolling_layout"][0]
         target_col = item["pos_in_scrolling_layout"][0]
 
-        if cur_col == target_col:
-            continue
-
-        subprocess.run(
-            ["niri", "msg", "action", "focus-window", "--id", str(found["id"])]
-        )
-        action = "move-column-right" if cur_col < target_col else "move-column-left"
-        for _ in range(abs(cur_col - target_col)):
-            subprocess.run(["niri", "msg", "action", action])
+        if cur_col != target_col:
+            subprocess.run(
+                ["niri", "msg", "action", "focus-window", "--id", str(found["id"])]
+            )
+            action = "move-column-right" if cur_col < target_col else "move-column-left"
+            for _ in range(abs(cur_col - target_col)):
+                subprocess.run(["niri", "msg", "action", action])
 
         width = int(item["tile_size"][0])
         subprocess.run(
