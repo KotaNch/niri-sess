@@ -6,12 +6,17 @@ import os
 from collections import Counter
 
 
-SESSION_FILE = os.path.expanduser("~/.config/niri/session.json")
+SESSIONS_DIR = os.path.expanduser("~/.config/niri/sessions")
 
 APP_OVERRIDES = {
     "WhatsApp Desktop": ["/opt/whatsapp-linux-desktop/whatsapp-linux-desktop"],
     "md.obsidian.Obsidian": ["obsidian"],
 }
+
+
+def get_session_file(name="default"):
+    os.makedirs(SESSIONS_DIR, exist_ok=True)
+    return os.path.join(SESSIONS_DIR, f"{name}.json")
 
 
 def wait_for_windows(target_windows, timeout=15):
@@ -78,6 +83,21 @@ def get_windows():
     return clean_windows
 
 
+def find_window(current_windows, item, used_ids):
+    for w in current_windows:
+        if (
+            w["app_id"] == item["app_id"]
+            and w["workspace_id"] == item["workspace_id"]
+            and w["id"] not in used_ids
+        ):
+            return w
+
+    for w in current_windows:
+        if w["app_id"] == item["app_id"] and w["id"] not in used_ids:
+            return w
+    return None
+
+
 def close_workspace():
     focused = current_window()
     if not focused:
@@ -111,9 +131,9 @@ def close_column():
             )
 
 
-def save_session():
-
-    with open(SESSION_FILE, "w", encoding="utf-8") as f:
+def save_session(name="default"):
+    session_file = get_session_file(name)
+    with open(session_file, "w", encoding="utf-8") as f:
         json.dump(get_windows(), f, indent=2, ensure_ascii=False)
 
 
@@ -129,53 +149,15 @@ def current_window():
     }
 
 
-def restore_session():
-
-    with open(SESSION_FILE, "r", encoding="utf-8") as f:
-        target_windows = json.load(f)
-
-    current_windows = niri_json("windows")
+def align_windows(target_windows):
     used_ids = set()
 
     for item in target_windows:
-        found = None
-
-        for w in current_windows:
-            if w["app_id"] == item["app_id"] and w["id"] not in used_ids:
-                found = w
-                break
-        if found:
-            used_ids.add(found["id"])
-            print(f"Opened yet: {item['app_id']} (id={found['id']})")
-        else:
-            cmd = item["cmdline"]
-            if not cmd or cmd[0] == "xwayland-satellite":
-                continue
-
-            subprocess.Popen(
-                cmd,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                start_new_session=True,
-            )
-
-    wait_for_windows(target_windows)
-
-    current_windows = niri_json("windows")
-    used_ids = set()
-
-    for item in target_windows:
-        found = None
-        for w in current_windows:
-            if w["app_id"] == item["app_id"] and w["id"] not in used_ids:
-                found = w
-                break
-
+        current_windows = niri_json("windows")
+        found = find_window(current_windows, item, used_ids)
         if not found:
             continue
-
         used_ids.add(found["id"])
-
         if found["workspace_id"] != item["workspace_id"]:
             subprocess.run(
                 [
@@ -190,44 +172,12 @@ def restore_session():
                     str(item["workspace_id"]),
                 ]
             )
-    used_ids = set()
-    time.sleep(0.3)
-
-    for item in target_windows:
-        found = None
-        current_windows = niri_json("windows")
-        for w in current_windows:
-            if (
-                w["app_id"] == item["app_id"]
-                and w["workspace_id"] == item["workspace_id"]
-                and w["id"] not in used_ids
-            ):
-                found = w
-                break
-        if not found:
+            time.sleep(0.1)
+            current_windows = niri_json("windows")
             for w in current_windows:
-                if w["app_id"] == item["app_id"] and w["id"] not in used_ids:
+                if w["id"] == found["id"]:
                     found = w
                     break
-        if not found:
-            continue
-
-        used_ids.add(found["id"])
-
-        if found["workspace_id"] != item["workspace_id"]:
-            subprocess.run(
-                [
-                    "niri",
-                    "msg",
-                    "action",
-                    "move-window-to-workspace",
-                    "--window-id",
-                    str(found["id"]),
-                    "--focus",
-                    "false",
-                    str(item["workspace_id"]),
-                ]
-            )
 
         cur_col = found["layout"]["pos_in_scrolling_layout"][0]
         target_col = item["pos_in_scrolling_layout"][0]
@@ -245,6 +195,43 @@ def restore_session():
             ["niri", "msg", "action", "focus-window", "--id", str(found["id"])]
         )
         subprocess.run(["niri", "msg", "action", "set-column-width", str(width)])
+    return used_ids
+
+
+def restore_session(name="default"):
+    session_file = get_session_file(name)
+    if not os.path.exists(session_file):
+        print(f"Session file not found: {session_file}")
+        return
+
+    with open(session_file, "r", encoding="utf-8") as f:
+        target_windows = json.load(f)
+
+    current_windows = niri_json("windows")
+    used_ids = set()
+
+    for item in target_windows:
+        found = find_window(current_windows, item, used_ids)
+        if found:
+            used_ids.add(found["id"])
+            print(f"Opened yet: {item['app_id']} (id={found['id']})")
+        else:
+            cmd = item["cmdline"]
+            if not cmd or cmd[0] == "xwayland-satellite":
+                continue
+
+            subprocess.Popen(
+                cmd,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+            )
+
+    wait_for_windows(target_windows, timeout=30)
+
+    align_windows(target_windows)
+    time.sleep(0.5)
+    used_ids = align_windows(target_windows)
 
     current_windows = niri_json("windows")
     for w in current_windows:
@@ -254,17 +241,28 @@ def restore_session():
             )
 
 
+def watch_session(name="default", interval=10):
+    last_state = None
+    while True:
+        current = get_windows()
+        if current != last_state:
+            save_session(name)
+            last_state = current
+        time.sleep(interval)
+
+
 if __name__ == "__main__":
     if len(sys.argv) < 2:
         print(
-            "Usage: niri_sess.py [save | restore | close-workspace | close-column | close-all]"
+            "Usage: niri_sess.py [save | restore | watch | close-workspace | close-column | close-all]"
         )
         sys.exit(1)
 
     cmd = sys.argv[1]
+    preset = sys.argv[2] if len(sys.argv) > 2 else "default"
 
     if cmd == "save":
-        save_session()
+        save_session(preset)
     elif cmd == "close-workspace":
         close_workspace()
     elif cmd == "close-column":
@@ -272,6 +270,8 @@ if __name__ == "__main__":
     elif cmd == "close-all":
         close_all()
     elif cmd == "restore":
-        restore_session()
+        restore_session(preset)
+    elif cmd == "watch":
+        watch_session(preset)
     else:
         print("Unknown command: ", cmd)
